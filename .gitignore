@@ -1,0 +1,12 @@
+# Python environment and caches (recreate with the steps in README.md)
+.venv/
+__pycache__/
+*.pyc
+
+# untouched downloads of the baseline repositories (working copies are in baselines/dan_run and baselines/hgnn_run)
+baselines/dan_src/
+baselines/hgnn_src/
+
+# scratch output
+test_sol/
+baselines/hgnn_run/save/
