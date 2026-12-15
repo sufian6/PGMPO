@@ -7,6 +7,9 @@ __pycache__/
 baselines/dan_src/
 baselines/hgnn_src/
 
+# Word lock and temporary files
+~*
+
 # scratch output
 test_sol/
 baselines/hgnn_run/save/

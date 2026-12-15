@@ -8,8 +8,10 @@ from fjsp_env import FJSPEnv, gen_instance
 from model import Policy, bit_vectors, rollout
 
 
-def pgmpo_loss(ms, logp, n_ops):
-    """Eq. 12 over the C-1 best-reference pairs of each instance (Eq. 9), beta = f(tau^l) / (f(tau*) |O|)."""
+def pgmpo_loss(ms, logp, n_ops, kind='bt'):
+    """Eq. 12 over the C-1 best-reference pairs of each instance (Eq. 9), beta = f(tau^l) / (f(tau*) |O|).
+    The loss is -log sigma(u). kind='bt': sigma = sigmoid (Bradley-Terry, the paper's loss). kind='exp':
+    sigma = exp, so the loss is -u (the paper's Figure 4c comparison)."""
     B, C = ms.shape
     ar = np.arange(B)
     best = ms.argmin(1)
@@ -19,6 +21,8 @@ def pgmpo_loss(ms, logp, n_ops):
     keep = np.ones((B, C), bool)
     keep[ar, best] = False
     keep = torch.as_tensor(keep, device=logp.device)
+    if kind == 'exp':
+        return -u[keep].mean()
     return -F.logsigmoid(u[keep]).mean()
 
 
@@ -51,6 +55,7 @@ def main():
     ap.add_argument('--seed', type=int, default=0)
     ap.add_argument('--out', default='runs/pgmpo')
     ap.add_argument('--resume', action='store_true')
+    ap.add_argument('--loss', choices=['bt', 'exp'], default='bt', help='bt: paper loss; exp: Figure 4c comparison')
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     dev = 'cuda' if torch.cuda.is_available() else 'cpu'
@@ -84,7 +89,7 @@ def main():
             env = FJSPEnv([inst for inst in part for _ in range(args.C)])   # env i*C + c uses z_c
             ms, logp = rollout(model, env, Z.repeat(len(part), 1), dev)
             ms = ms.reshape(len(part), args.C)
-            loss = pgmpo_loss(ms, logp.view(len(part), args.C), [len(pt) for _, pt in part])
+            loss = pgmpo_loss(ms, logp.view(len(part), args.C), [len(pt) for _, pt in part], args.loss)
             (loss * len(part) / args.B).backward()
             tot_loss += loss.item() * len(part) / args.B
             best_ms += list(ms.min(1)); all_ms += list(ms.ravel())

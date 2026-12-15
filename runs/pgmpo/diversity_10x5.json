@@ -1,0 +1,8 @@
+{
+ "method": "PGMPO",
+ "C": 128,
+ "samples": 100,
+ "instances": 100,
+ "trajectory_entropy": 18.31659698486328,
+ "solution_diversity": 100.0
+}

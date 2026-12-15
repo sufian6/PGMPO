@@ -105,7 +105,6 @@ class FJSPEnv:
         self.cand = self.job_first.copy()
         self.job_done = np.zeros((E, J), dtype=bool)
         self.op_ct = np.zeros((E, N))
-        self.op_mch = np.full((E, N), -1)
         self.scheduled = np.zeros((E, N), dtype=bool)
         
         cs = np.cumsum(self.min_pt, 1)
@@ -129,7 +128,6 @@ class FJSPEnv:
         self.job_ready[e, j] = end
         self.mch_free[e, m] = end
         self.op_ct[e, op] = end
-        self.op_mch[e, op] = m
         self.scheduled[e, op] = True
         ar = np.arange(self.N)[None]
         rest = (ar >= op[:, None]) & (ar <= self.job_last[e, j][:, None])
@@ -144,7 +142,7 @@ class FJSPEnv:
 
     def _update(self):
         
-        E, J, M, N, s = self.E, self.J, self.M, self.N, self.scale
+        E, M, N, s = self.E, self.M, self.N, self.scale
         cand_pt = np.take_along_axis(self.op_pt, self.cand[:, :, None], 1)          # [E,J,M]
         cand_ok = (cand_pt > 0) & ~self.job_done[:, :, None]
         pair_ready = np.maximum(self.job_ready[:, :, None], self.mch_free[:, None, :])

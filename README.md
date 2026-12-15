@@ -19,6 +19,7 @@ Changes to the baseline code (needed for current Python/PyTorch, behaviour uncha
 `dan_run/test_trained_model.py` (load models on any device; `--test_mode True` enables sampling),
 `hgnn_run/env/load_data.py` (`is "\n"` -> `== "\n"`), `hgnn_run/env/fjsp_env.py` (`next_time`, indexing that
 newer PyTorch rejects). `hgnn_run/run_hgnn.py` is new: their test procedure with command-line options and CSV output.
+Both folders contain only what is needed for testing; training scripts and data are in the authors' repositories.
 
 ## Setup (Windows, PowerShell, from this folder)
 1. Python environment ([uv](https://docs.astral.sh/uv/) installs Python 3.12 itself):
@@ -52,4 +53,13 @@ newer PyTorch rejects). `hgnn_run/run_hgnn.py` is new: their test procedure with
 
 # Baselines (from baselines\hgnn_run): HGNN, 100 samples
 ..\..\.venv\Scripts\python.exe run_hgnn.py --data ..\..\data\SD1\10x5 --model results\save_10_5.pt --out out\SD1_10x5.csv
+
+# Figure 4 inputs
+.venv\Scripts\python.exe diversity.py                                    # (b) PGMPO
+..\..\.venv\Scripts\python.exe diversity_dan.py --device cuda --data_source SD1 --test_data 10x5 --model_source SD1 --test_model 10x5   # (b) DAN, from baselines\dan_run
+.venv\Scripts\python.exe train.py --loss exp --out runs/pgmpo_exp_paper  # (c) the paper's Exp, loss -u (we use steps 1-2000)
+
+# Tables and figures
+.venv\Scripts\python.exe make_tables.py      # tables.md
+.venv\Scripts\python.exe make_figures.py     # figures/figure4a, 4b, 4c (.png and .pdf)
 ```

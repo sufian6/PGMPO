@@ -107,6 +107,7 @@ def main():
         rows.append(row)
         print(row, flush=True)
         np.save(os.path.join(os.path.dirname(args.ckpt), f'eval_{size}.npy'), np.array(best))
+        np.save(os.path.join(os.path.dirname(args.ckpt), f'eval_time_{size}.npy'), np.array(secs))
     print('\n| Size | PGMPO ms | PGMPO time/inst | CP Optimizer ms | CP Optimizer time limit | Proved optimal '
           '| Gap PGMPO vs CP Optimizer | PGMPO better/tie/worse | Paper PGMPO ms | Paper gap (vs OR-Tools, 1800 s) |')
     print('|---|---|---|---|---|---|---|---|---|---|')
