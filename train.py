@@ -1,21 +1,27 @@
 """PGMPO training (paper Alg. 1) on SD1 10x5."""
-import argparse, os, time
+import argparse, math, os, time
 import numpy as np
 import torch
 import torch.nn.functional as F
 from tqdm import tqdm
-from fjsp_env import FJSPEnv, gen_instance
+from fjsp_env import FJSPEnv, gen_instance, gen_varied
 from model import Policy, bit_vectors, rollout
 
 
-def pgmpo_loss(ms, logp, n_ops, kind='bt'):
+def pgmpo_loss(ms, logp, n_ops, kind='bt', weight='ratio'):
     """Eq. 12 over the C-1 best-reference pairs of each instance (Eq. 9), beta = f(tau^l) / (f(tau*) |O|).
     The loss is -log sigma(u). kind='bt': sigma = sigmoid (Bradley-Terry, the paper's loss). kind='exp':
-    sigma = exp, so the loss is -u (the paper's Figure 4c comparison)."""
+    sigma = exp, so the loss is -u (the paper's Figure 4c comparison).
+    weight='gap' (our enhancement): the ratio f(tau^l) / f(tau*) in beta is replaced by the excess makespan
+    f(tau^l) - f(tau*), divided by its mean over the instance's losers. Ties with the best get weight 0."""
     B, C = ms.shape
     ar = np.arange(B)
     best = ms.argmin(1)
-    beta = (ms / ms[ar, best][:, None]) / np.asarray(n_ops, float)[:, None]
+    w = ms / ms[ar, best][:, None]
+    if weight == 'gap':
+        d = ms - ms[ar, best][:, None]
+        w = d / np.maximum(d.sum(1, keepdims=True) / (C - 1), 1e-9)      # all tied: d = 0, so w = 0
+    beta = w / np.asarray(n_ops, float)[:, None]
     beta = torch.as_tensor(beta, dtype=logp.dtype, device=logp.device)   # no gradient
     u = beta * (logp[ar, best][:, None] - logp)
     keep = np.ones((B, C), bool)
@@ -24,6 +30,28 @@ def pgmpo_loss(ms, logp, n_ops, kind='bt'):
     if kind == 'exp':
         return -u[keep].mean()
     return -F.logsigmoid(u[keep]).mean()
+
+
+VARIED_SIZES = [(6, 6), (8, 6), (10, 5), (8, 8), (12, 6), (10, 8), (10, 10), (15, 10)]      # jobs, machines; 15x10 needs a 16 GB GPU
+
+
+def make_groups(rng, B, mb, data):
+    """The B instances of a step as (standard?, micro-batch) pairs. data='sd1': all SD1 10x5 (the paper).
+    data='varied' (our enhancement): every second group of mb instances is varied, with one size per group."""
+    if data == 'sd1':
+        insts = [gen_instance(rng) for _ in range(B)]
+        return [(True, insts[k:k + mb]) for k in range(0, B, mb)]
+    out = []
+    for g, k in enumerate(range(0, B, mb)):
+        n = min(mb, B - k)
+        if g % 2 == 0:
+            out.append((True, [gen_instance(rng) for _ in range(n)]))
+            continue
+        J, M = VARIED_SIZES[rng.integers(len(VARIED_SIZES))]
+        insts = [gen_varied(rng, J, M) for _ in range(n)]
+        size = mb if J * M <= 50 else max(1, mb // 2) if J * M <= 80 else 1      # memory grows with (operations)^2
+        out += [(False, insts[i:i + size]) for i in range(0, n, size)]
+    return out
 
 
 def open_log(path, start, header):
@@ -56,6 +84,11 @@ def main():
     ap.add_argument('--out', default='runs/pgmpo')
     ap.add_argument('--resume', action='store_true')
     ap.add_argument('--loss', choices=['bt', 'exp'], default='bt', help='bt: paper loss; exp: Figure 4c comparison')
+    ap.add_argument('--weight', choices=['ratio', 'gap'], default='ratio', help='pair weight; ratio: paper, gap: ours')
+    ap.add_argument('--lr_final', type=float, default=None, help='cosine decay from --lr to this value (default: constant)')
+    ap.add_argument('--init', default=None, help='start a new run from the weights and Adam state of this last.pt')
+    ap.add_argument('--data', choices=['sd1', 'varied'], default='sd1',
+                    help='sd1: 10x5 only (paper); varied: half 10x5, half varied size, flexibility and spread (ours)')
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
     dev = 'cuda' if torch.cuda.is_available() else 'cpu'
@@ -65,6 +98,9 @@ def main():
     model = Policy().to(dev)
     opt = torch.optim.Adam(model.parameters(), lr=args.lr)
     Z = torch.from_numpy(bit_vectors(args.C)).to(dev)
+    if args.init:
+        ck = torch.load(args.init, map_location=dev, weights_only=False)
+        model.load_state_dict(ck['model']); opt.load_state_dict(ck['opt'])
     start = 1
     ckpt_path = os.path.join(args.out, 'last.pt')
     if args.resume and os.path.exists(ckpt_path):
@@ -81,18 +117,23 @@ def main():
     pbar = tqdm(range(start, args.steps + 1), initial=start - 1, total=args.steps, unit='step', dynamic_ncols=True)
     for step in pbar:
         t0 = time.time()
-        insts = [gen_instance(rng) for _ in range(args.B)]
+        if args.lr_final is not None:
+            t = (step - 1) / max(args.steps - 1, 1)
+            for g in opt.param_groups:
+                g['lr'] = args.lr_final + (args.lr - args.lr_final) * (1 + math.cos(math.pi * t)) / 2
+        groups = make_groups(rng, args.B, args.mb, args.data)
         opt.zero_grad()
         tot_loss, best_ms, all_ms = 0.0, [], []
-        for k in range(0, args.B, args.mb):        # split by instance, never along C
-            part = insts[k:k + args.mb]
+        for standard, part in groups:              # split by instance, never along C
             env = FJSPEnv([inst for inst in part for _ in range(args.C)])   # env i*C + c uses z_c
             ms, logp = rollout(model, env, Z.repeat(len(part), 1), dev)
             ms = ms.reshape(len(part), args.C)
-            loss = pgmpo_loss(ms, logp.view(len(part), args.C), [len(pt) for _, pt in part], args.loss)
+            loss = pgmpo_loss(ms, logp.view(len(part), args.C), [len(pt) for _, pt in part],
+                              args.loss, args.weight)
             (loss * len(part) / args.B).backward()
             tot_loss += loss.item() * len(part) / args.B
-            best_ms += list(ms.min(1)); all_ms += list(ms.ravel())
+            if standard:                           # log 10x5 only, so the curves of all runs are comparable
+                best_ms += list(ms.min(1)); all_ms += list(ms.ravel())
         opt.step()
         line = f'{step},{tot_loss:.6f},{np.mean(best_ms):.3f},{np.mean(all_ms):.3f},{time.time() - t0:.2f}'
         log.write(line + '\n'); log.flush()

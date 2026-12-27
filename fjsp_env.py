@@ -46,6 +46,31 @@ def gen_instance(rng, J=10, M=5):
     return job_length.astype(np.int64), np.array(rows)
 
 
+def gen_varied(rng, J, M):
+    """Varied training instance (our enhancement). Two properties are drawn once per instance:
+    q: flexibility, machines/op = 1 + Binomial(M-1, q), q = 0.6 U^2 with U ~ U(0, 1), so that low flexibility
+       (most operations on one machine) is common;
+    v: spread, p ~ U((1-v) p_bar, (1+v) p_bar) with v ~ U(0, 0.6); v = 0 means equal times on all machines.
+    Ops/job and p_bar are as in gen_instance."""
+    q, v = 0.6 * rng.random() ** 2, rng.uniform(0, 0.6)
+    return gen_flex(rng, J, M, q, v)
+
+
+def gen_flex(rng, J, M, q, v):
+    """Instance with a given flexibility q and spread v (see gen_varied)."""
+    job_length = rng.integers(int(0.8 * M), int(1.2 * M) + 1, size=J)
+    rows = []
+    for _ in range(job_length.sum()):
+        k = 1 + rng.binomial(M - 1, q)
+        mchs = rng.choice(M, size=k, replace=False)
+        pbar = rng.integers(1, 21)
+        lo, hi = max(1, round((1 - v) * pbar)), min(20, round((1 + v) * pbar))
+        row = np.zeros(M)
+        row[mchs] = rng.integers(lo, hi + 1, size=k)
+        rows.append(row)
+    return job_length.astype(np.int64), np.array(rows)
+
+
 # ---------------------------------------------------------------- environment
 
 EPS = 1e-8
