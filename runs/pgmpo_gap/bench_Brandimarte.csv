@@ -1,0 +1,11 @@
+instance,size,pgmpo,lb,best_known_ub,gap_vs_ub_%,seconds
+BrandimarteMk1,10x6,43.0,36.0,39.0,10.26,1.51
+BrandimarteMk10,20x15,216.0,165.0,197.0,9.64,4.88
+BrandimarteMk2,10x6,28.0,24.0,26.0,7.69,0.33
+BrandimarteMk3,15x8,204.0,204.0,204.0,0.00,1.59
+BrandimarteMk4,15x8,67.0,48.0,60.0,11.67,0.65
+BrandimarteMk5,15x4,173.0,168.0,172.0,0.58,0.74
+BrandimarteMk6,10x10,70.0,33.0,58.0,20.69,1.80
+BrandimarteMk7,20x5,149.0,133.0,139.0,7.19,0.74
+BrandimarteMk8,20x10,523.0,523.0,523.0,0.00,3.66
+BrandimarteMk9,20x10,307.0,299.0,307.0,0.00,4.17

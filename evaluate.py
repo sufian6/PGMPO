@@ -10,6 +10,13 @@ PAPER = {'10x5': (99.03, 2.81), '20x5': (189.46, 0.70), '15x10': (150.12, 4.59),
          '20x10': (189.72, -3.20), '30x10': (274.02, -0.24), '40x10': (363.91, -0.56)}
 
 
+def reverse(inst):
+    """The same instance with the operation order of every job reversed. Flipping a schedule of it in time gives a
+    schedule of the original instance with the same makespan."""
+    jl, pt = inst
+    return jl, np.concatenate([pt[end - n:end][::-1] for end, n in zip(np.cumsum(jl), jl)])
+
+
 def bench(args, run):
   
     with open(os.path.join(args.bench_dir, 'BenchDataSolution.csv'), encoding='utf-8-sig') as f:
@@ -26,7 +33,7 @@ def bench(args, run):
             g = 100 * (b - ub) / ub
             out.append((n[:-4], f'{len(jl)}x{pt.shape[1]}', b, lb, ub, f'{g:.2f}', f'{s:.2f}'))
             gaps.append(g); secs.append(s)
-        with open(os.path.join(os.path.dirname(args.ckpt), f'bench_{folder}.csv'), 'w', newline='') as f:
+        with open(os.path.join(args.out, f'bench_{folder}.csv'), 'w', newline='') as f:
             w = csv.writer(f)
             w.writerow(['instance', 'size', 'pgmpo', 'lb', 'best_known_ub', 'gap_vs_ub_%', 'seconds'])
             w.writerows(out)
@@ -48,7 +55,13 @@ def main():
     ap.add_argument('--or_dir', default='cplex_sol/SD1', help='output folder of cplex_solve.py')
     ap.add_argument('--bench', action='store_true', help='evaluate the public benchmarks in --bench_dir instead of SD1')
     ap.add_argument('--bench_dir', default='data/BenchData')
+    ap.add_argument('--temp', type=float, default=1.0, help='sampling temperature (our enhancement; the paper uses 1)')
+    ap.add_argument('--two_way', action='store_true', help='our enhancement: 20%% of the samples on the instance, 20%% on '
+                    'the reversed instance, the rest in the direction with the lower mean makespan')
+    ap.add_argument('--out', help='output folder (default: the folder of --ckpt)')
     args = ap.parse_args()
+    args.out = args.out or os.path.dirname(args.ckpt)
+    os.makedirs(args.out, exist_ok=True)
     dev = 'cuda' if torch.cuda.is_available() else 'cpu'
     torch.manual_seed(args.seed)
     rng = np.random.default_rng(args.seed)
@@ -60,6 +73,12 @@ def main():
     Zall = bit_vectors(C)
     print(f'model trained with C={C} policies; {args.samples} solutions per instance')
 
+    def policy(obs, z):
+        return model(obs, z) / args.temp
+
+    def solve(inst, z):
+        return rollout(policy, FJSPEnv([inst] * len(z)), z, dev, grad=False)[0]
+
     def run(inst):
         """All copies of one instance in one batch (time scale = that instance's max pt); best makespan, seconds.
         Draws `samples` of the C trained bit vectors (with replacement when C < samples, Table 4 of the paper)."""
@@ -67,7 +86,13 @@ def main():
         if dev == 'cuda':
             torch.cuda.synchronize()
         t0 = time.time()
-        ms, _ = rollout(model, FJSPEnv([inst] * args.samples), z, dev, grad=False)
+        if args.two_way:
+            k = args.samples // 5
+            fwd, bwd = solve(inst, z[:k]), solve(reverse(inst), z[k:2 * k])
+            rest = solve(inst if fwd.mean() <= bwd.mean() else reverse(inst), z[2 * k:])
+            ms = np.concatenate([fwd, bwd, rest])
+        else:
+            ms = solve(inst, z)
         if dev == 'cuda':
             torch.cuda.synchronize()
         return ms.min(), time.time() - t0
@@ -106,8 +131,8 @@ def main():
         row = f'| {size} | {mean_ms:.2f} | {np.mean(secs):.2f}s {cp}| {p_ms:.2f} | {p_gap:+.2f}% |'
         rows.append(row)
         print(row, flush=True)
-        np.save(os.path.join(os.path.dirname(args.ckpt), f'eval_{size}.npy'), np.array(best))
-        np.save(os.path.join(os.path.dirname(args.ckpt), f'eval_time_{size}.npy'), np.array(secs))
+        np.save(os.path.join(args.out, f'eval_{size}.npy'), np.array(best))
+        np.save(os.path.join(args.out, f'eval_time_{size}.npy'), np.array(secs))
     print('\n| Size | PGMPO ms | PGMPO time/inst | CP Optimizer ms | CP Optimizer time limit | Proved optimal '
           '| Gap PGMPO vs CP Optimizer | PGMPO better/tie/worse | Paper PGMPO ms | Paper gap (vs OR-Tools, 1800 s) |')
     print('|---|---|---|---|---|---|---|---|---|---|')
